@@ -1,0 +1,282 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALACT振り返り学習支援（試作v8）</title>
+<style>
+  :root { --blue:#4a90d9; --green:#5ca05c; --amber:#d9a441; }
+  body { font-family: sans-serif; max-width: 760px; margin: 0 auto; padding: 20px; line-height: 1.8; color: #222; }
+  h1 { font-size: 1.2em; }
+  h2 { font-size: 1.05em; margin-top: 0; }
+  .hidden { display: none !important; }
+  .tabbar { display: flex; gap: 8px; margin: 16px 0; border-bottom: 2px solid #eee; }
+  .tab { padding: 8px 16px; cursor: pointer; border: none; background: none; font-size: 1em; color: #888; border-bottom: 2px solid transparent; margin-bottom: -2px; }
+  .tab.active { color: var(--blue); border-bottom-color: var(--blue); font-weight: bold; }
+  .qbox { background: #eef4fb; border-left: 4px solid var(--blue); padding: 12px 16px; margin: 16px 0; border-radius: 4px; }
+  .qbox .qlabel { font-size: 0.8em; color: var(--blue); font-weight: bold; display:block; margin-bottom:4px;}
+  .qbox.probe { background: #fdf6ec; border-left-color: var(--amber); }
+  .qbox.probe .qlabel { color: var(--amber); }
+  textarea { width: 100%; height: 90px; font-size: 1em; padding: 10px; box-sizing: border-box; }
+  input[type=text] { font-size: 1em; padding: 8px; width: 220px; }
+  button.act { padding: 10px 20px; font-size: 1em; margin-top: 10px; cursor: pointer; background: var(--blue); color: #fff; border: none; border-radius: 5px; }
+  button.act:disabled { opacity: 0.5; }
+  button.ghost { padding: 6px 12px; font-size: 0.9em; cursor: pointer; background: #fff; border: 1px solid #ccc; border-radius: 5px; }
+  #status { color: #666; margin-top: 10px; white-space: pre-wrap; font-size: 0.9em; }
+  #error { margin-top: 10px; padding: 10px; background: #fee; color: #900; border-radius: 6px; display: none; white-space: pre-wrap; font-size: 0.85em; }
+  #done { margin-top: 20px; padding: 16px; background: #f0f8f0; border-left: 4px solid var(--green); border-radius: 4px; }
+  .note { font-size: 0.83em; color: #888; margin-top: 24px; }
+  .topbar { display: flex; justify-content: space-between; align-items: center; font-size: 0.9em; color: #555; }
+  details { margin-top: 15px; font-size: 0.88em; color: #555; }
+  /* dashboard */
+  .session-card { border: 1px solid #eee; border-radius: 6px; padding: 12px 16px; margin: 12px 0; }
+  .session-head { display:flex; justify-content: space-between; font-size: 0.9em; color:#666; cursor:pointer; }
+  .depth-chip { display:inline-block; font-size:0.75em; padding:1px 8px; border-radius:10px; margin-left:6px; color:#fff;}
+  .d-surface{ background:#b0b0b0;} .d-mid{ background:var(--amber);} .d-deep{ background:var(--green);}
+  .entry { border-top:1px dashed #eee; padding:8px 0; font-size:0.92em;}
+  .entry .eq{ color:var(--blue);} .entry .eq.probe{color:var(--amber);}
+  .entry .ea{ color:#333; margin-top:2px;}
+  .spark { display:flex; gap:3px; align-items:flex-end; height:26px; margin-top:6px;}
+  .spark div{ width:14px; background:var(--blue); border-radius:2px 2px 0 0;}
+  .empty{ color:#999; padding:20px 0;}
+</style>
+</head>
+<body>
+
+<!-- ログイン画面 -->
+<div id="loginScreen">
+  <h1>ALACT振り返り学習支援</h1>
+  <p>お名前またはIDを入力してください。同じIDを使うと、前回までの振り返りを続きから見返せます。</p>
+  <input type="text" id="userIdInput" placeholder="例：nurse01 / 山田">
+  <br>
+  <button class="act" id="loginBtn">はじめる</button>
+  <p class="note">※ 入力したIDと振り返りの内容は、このブラウザ内だけに保存されます（サーバーには送信されません）。研究者への提出はデータ書き出し機能で行います。</p>
+  <div id="knownUsers" class="note"></div>
+</div>
+
+<!-- メイン画面 -->
+<div id="mainScreen" class="hidden">
+  <div class="topbar">
+    <div>学習者ID: <b id="whoami"></b></div>
+    <button class="ghost" id="logoutBtn">IDを切り替える</button>
+  </div>
+
+  <div class="tabbar">
+    <button class="tab active" data-tab="do">振り返りをする</button>
+    <button class="tab" data-tab="dash">これまでの振り返り</button>
+  </div>
+
+  <!-- 振り返りタブ -->
+  <div id="tab-do">
+    <div id="currentQ" class="qbox">
+      <span class="qlabel">問い</span>
+      <span id="qtext">モデル準備中...</span>
+    </div>
+    <textarea id="userAnswer" placeholder="ここに回答を入力してください"></textarea>
+    <br>
+    <button class="act" id="runBtn" disabled>回答する</button>
+    <button class="ghost" id="restartBtn" style="margin-left:8px;">新しい振り返りを始める</button>
+    <div id="status">モデル準備中...（初回は1〜2分）</div>
+    <div id="error"></div>
+    <div id="done" class="hidden"></div>
+    <details>
+      <summary>研究者用：深度判定の内部値とフロー状態</summary>
+      <div id="debug">まだ判定していません。</div>
+    </details>
+  </div>
+
+  <!-- ダッシュボードタブ -->
+  <div id="tab-dash" class="hidden">
+    <h2>これまでの振り返り</h2>
+    <div style="margin-bottom:12px;">
+      <button class="ghost" id="exportJsonBtn">JSONで書き出す</button>
+      <button class="ghost" id="exportCsvBtn">CSVで書き出す</button>
+    </div>
+    <div id="dashboard"></div>
+  </div>
+
+  <p class="note">※ モデル: Xenova/multilingual-e5-small (int8・約118MB・API不要)。深度判定は埋め込み類似度で内部処理。データはブラウザ内(localStorage)に保存されます。</p>
+</div>
+
+<script type="module">
+  import { pipeline, cos_sim } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.0';
+
+  // ---- 定数：問い・お手本 ----
+  const mainQuestions = [
+    'その場面で、あなたは何が不安だったと思いますか？',
+    'そのとき、あなたは実際にどう反応しましたか？（考えたこと・とった行動）',
+    'その場面で、患者さんや周囲の人はどんな様子でしたか？',
+    'いま振り返って、その経験はあなたにとってどんな意味があったと思いますか？',
+  ];
+  const PROBE = 'もう少し具体的に思い出してみましょう。その場面では何が起きていましたか？何を見て、何を聞いて、体でどんな感覚がありましたか？';
+  const anchors = {
+    '表層的': ['特に何も考えていませんでした。','ただ忙しかったので不安でした。','よくわかりません。','なんとなく不安でした。','普通でした。'],
+    '中程度': ['患者さんの状態が急に変わったとき、自分の判断が正しいか不安でした。','経験が浅く、先輩に確認すべきか迷って不安になりました。','処置の手順に自信がなく、間違えないか心配でした。','自分の対応が患者さんに合っているか自信が持てませんでした。'],
+    '深い': ['自分が不安を感じたのは、患者さんの反応から自分の知識不足に気づいたからだと思います。次に同じ場面が来たら、事前に情報を集めて備えたいと考えました。','不安の背景には、正解のない状況で決断を迫られる怖さがありました。振り返ると、その怖さこそ自分が成長すべき点を示していたのだと気づきました。','なぜ動揺したのかを考えると、患者さんを守れないかもしれないという責任感の裏返しでした。この気づきから、判断の根拠を言語化する習慣が必要だと感じました。','不安は、自分が理想とする看護と現実の技術のギャップから来ていたと気づきました。'],
+  };
+  const depthClass = { '表層的':'d-surface', '中程度':'d-mid', '深い':'d-deep' };
+  const depthScore = { '表層的':1, '中程度':2, '深い':3 };
+
+  // ---- DOM ----
+  const $ = id => document.getElementById(id);
+  const loginScreen=$('loginScreen'), mainScreen=$('mainScreen');
+  const statusEl=$('status'), errorEl=$('error'), btn=$('runBtn');
+  const qtextEl=$('qtext'), currentQEl=$('currentQ'), doneEl=$('done');
+  const debugEl=$('debug'), answerEl=$('userAnswer'), dashboardEl=$('dashboard');
+
+  function showError(msg){ errorEl.style.display='block'; errorEl.textContent='エラー:\n'+msg; }
+
+  // ---- ストレージ ----
+  const userKey = uid => 'alact_data_' + uid;
+  function loadUserData(uid){
+    try { const raw=localStorage.getItem(userKey(uid)); return raw?JSON.parse(raw):{userId:uid,sessions:[]}; }
+    catch(e){ return {userId:uid,sessions:[]}; }
+  }
+  function saveUserData(data){
+    try { localStorage.setItem(userKey(data.userId), JSON.stringify(data)); }
+    catch(e){ showError('保存に失敗しました: '+e.message); }
+  }
+  function knownUserIds(){
+    const ids=[]; for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k&&k.startsWith('alact_data_')) ids.push(k.slice('alact_data_'.length)); } return ids;
+  }
+
+  // ---- 状態 ----
+  let extractor=null, anchorEmbeddings={};
+  let currentUser=null, userData=null;
+  let qIndex=0, inProbe=false, currentSession=null;
+
+  // ---- モデル ----
+  async function loadModel(){
+    extractor = await pipeline('feature-extraction','Xenova/multilingual-e5-small',{
+      dtype:'int8',
+      progress_callback:p=>{ if(p.status==='progress') statusEl.textContent=`モデル読み込み中: ${p.file} (${Math.round(p.progress||0)}%)`; }
+    });
+    statusEl.textContent='お手本の意味ベクトルを計算中...';
+    for(const [level,exs] of Object.entries(anchors)){
+      const embs=[]; for(const ex of exs){ const o=await extractor('passage: '+ex,{pooling:'mean',normalize:true}); embs.push(o.data);} anchorEmbeddings[level]=embs;
+    }
+    statusEl.textContent='準備完了。回答を入力してください。';
+    btn.disabled=false;
+  }
+  async function classifyDepth(answer){
+    const o=await extractor('query: '+answer,{pooling:'mean',normalize:true}); const q=o.data;
+    const scores={}; for(const [level,embs] of Object.entries(anchorEmbeddings)) scores[level]=Math.max(...embs.map(e=>cos_sim(Array.from(q),Array.from(e))));
+    const best=Object.entries(scores).sort((a,b)=>b[1]-a[1])[0][0];
+    return {best,scores};
+  }
+
+  // ---- 振り返りフロー ----
+  function newSession(){
+    currentSession={ sessionId:Date.now(), startedAt:new Date().toISOString(), entries:[], complete:false };
+    qIndex=0; inProbe=false;
+    doneEl.classList.add('hidden');
+    currentQEl.classList.remove('hidden'); answerEl.classList.remove('hidden'); btn.classList.remove('hidden');
+    renderQuestion();
+  }
+  function renderQuestion(){
+    if(qIndex>=mainQuestions.length){
+      currentQEl.classList.add('hidden'); answerEl.classList.add('hidden'); btn.classList.add('hidden');
+      doneEl.classList.remove('hidden');
+      doneEl.textContent='「振り返り」段階の問いはこれで終わりです。おつかれさまでした。ここで整理した気づきが、次の実践につながります。';
+      statusEl.textContent='完了。「これまでの振り返り」タブで見返せます。';
+      currentSession.complete=true; persistSession();
+      return;
+    }
+    if(inProbe){
+      currentQEl.className='qbox probe'; currentQEl.querySelector('.qlabel').textContent='掘り下げの問い'; qtextEl.textContent=PROBE;
+    } else {
+      currentQEl.className='qbox'; currentQEl.querySelector('.qlabel').textContent=`問い ${qIndex+1} / ${mainQuestions.length}`; qtextEl.textContent=mainQuestions[qIndex];
+    }
+  }
+  function persistSession(){
+    const idx=userData.sessions.findIndex(s=>s.sessionId===currentSession.sessionId);
+    if(idx>=0) userData.sessions[idx]=currentSession; else userData.sessions.push(currentSession);
+    saveUserData(userData);
+  }
+
+  btn.addEventListener('click', async ()=>{
+    errorEl.style.display='none';
+    const answer=answerEl.value.trim(); if(!answer){ alert('回答を入力してください'); return; }
+    btn.disabled=true;
+    try{
+      statusEl.textContent='判定中...';
+      const {best,scores}=await classifyDepth(answer);
+      const questionShown=inProbe?PROBE:mainQuestions[qIndex];
+      currentSession.entries.push({ question:questionShown, isProbe:inProbe, answer, depth:best,
+        scores:{surface:scores['表層的'],mid:scores['中程度'],deep:scores['深い']}, answeredAt:new Date().toISOString() });
+      persistSession();
+
+      debugEl.innerHTML=`判定深度: <b>${best}</b>　（${['表層的','中程度','深い'].map(l=>`${l}:${scores[l].toFixed(3)}`).join(' / ')}）<br>状態: ${inProbe?'問い返しへの回答を受領→次の主問へ':(best==='表層的'?'表層的→問い返しを1回提示':best+'→即次の主問へ')}`;
+
+      if(inProbe){ inProbe=false; qIndex++; }
+      else { if(best==='表層的') inProbe=true; else qIndex++; }
+
+      answerEl.value=''; renderQuestion();
+      if(qIndex<mainQuestions.length) statusEl.textContent= inProbe?'一段掘り下げてみましょう。上の問いに答えてください。':'次の問いに進みます。';
+    }catch(e){ showError(e.stack||e.message||String(e)); statusEl.textContent='失敗しました。'; }
+    if(qIndex<mainQuestions.length) btn.disabled=false;
+  });
+  $('restartBtn').addEventListener('click', ()=>{ if(confirm('新しい振り返りを始めますか？')) newSession(); });
+
+  // ---- ダッシュボード ----
+  function renderDashboard(){
+    const sessions=[...userData.sessions].sort((a,b)=>b.sessionId-a.sessionId);
+    if(sessions.length===0){ dashboardEl.innerHTML='<div class="empty">まだ振り返りの記録がありません。「振り返りをする」から始めてみましょう。</div>'; return; }
+    dashboardEl.innerHTML='';
+    sessions.forEach(s=>{
+      const date=new Date(s.startedAt).toLocaleString('ja-JP');
+      const mainEntries=s.entries.filter(e=>!e.isProbe);
+      const spark=mainEntries.map(e=>`<div style="height:${depthScore[e.depth]/3*26}px" title="${e.depth}"></div>`).join('');
+      const card=document.createElement('div'); card.className='session-card';
+      const head=document.createElement('div'); head.className='session-head';
+      head.innerHTML=`<span>${date}　（${s.entries.length}件の回答）${s.complete?'':' <i>※未完了</i>'}</span><span>▼</span>`;
+      const body=document.createElement('div'); body.style.display='none';
+      body.innerHTML='<div class="spark">'+spark+'</div>'+ s.entries.map(e=>
+        `<div class="entry"><div class="eq${e.isProbe?' probe':''}">Q: ${escapeHtml(e.question)}</div><div class="ea">A: ${escapeHtml(e.answer)}<span class="depth-chip ${depthClass[e.depth]}">${e.depth}</span></div></div>`
+      ).join('');
+      head.addEventListener('click',()=>{ body.style.display= body.style.display==='none'?'block':'none'; });
+      card.appendChild(head); card.appendChild(body); dashboardEl.appendChild(card);
+    });
+  }
+  function escapeHtml(s){ return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+  // ---- 書き出し ----
+  function download(filename, text, type){ const blob=new Blob([text],{type}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=filename; a.click(); URL.revokeObjectURL(url); }
+  $('exportJsonBtn').addEventListener('click',()=> download(`alact_${currentUser}.json`, JSON.stringify(userData,null,2), 'application/json'));
+  $('exportCsvBtn').addEventListener('click',()=>{
+    const rows=[['userId','sessionId','startedAt','answeredAt','isProbe','question','answer','depth','score_surface','score_mid','score_deep']];
+    userData.sessions.forEach(s=>s.entries.forEach(e=>rows.push([currentUser,s.sessionId,s.startedAt,e.answeredAt,e.isProbe,e.question,e.answer,e.depth,e.scores.surface,e.scores.mid,e.scores.deep])));
+    const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+    download(`alact_${currentUser}.csv`, '\uFEFF'+csv, 'text/csv');
+  });
+
+  // ---- タブ ----
+  document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active')); t.classList.add('active');
+    const which=t.dataset.tab;
+    $('tab-do').classList.toggle('hidden', which!=='do');
+    $('tab-dash').classList.toggle('hidden', which!=='dash');
+    if(which==='dash') renderDashboard();
+  }));
+
+  // ---- ログイン ----
+  function refreshKnownUsers(){
+    const ids=knownUserIds();
+    $('knownUsers').innerHTML = ids.length? '保存済みのID: '+ids.map(i=>`<a href="#" data-uid="${escapeHtml(i)}">${escapeHtml(i)}</a>`).join('、') : '';
+    $('knownUsers').querySelectorAll('a').forEach(a=>a.addEventListener('click',ev=>{ ev.preventDefault(); doLogin(a.dataset.uid); }));
+  }
+  async function doLogin(uid){
+    currentUser=uid; userData=loadUserData(uid);
+    $('whoami').textContent=uid;
+    loginScreen.classList.add('hidden'); mainScreen.classList.remove('hidden');
+    if(!extractor){ try{ await loadModel(); }catch(e){ showError(e.stack||e.message||String(e)); return; } }
+    newSession();
+  }
+  $('loginBtn').addEventListener('click',()=>{ const v=$('userIdInput').value.trim(); if(!v){ alert('IDを入力してください'); return; } doLogin(v); });
+  $('logoutBtn').addEventListener('click',()=>{ mainScreen.classList.add('hidden'); loginScreen.classList.remove('hidden'); refreshKnownUsers(); });
+
+  refreshKnownUsers();
+</script>
+</body>
+</html>
